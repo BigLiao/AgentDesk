@@ -9,6 +9,7 @@ import type {
   ScreenSnapshot,
   SessionInfo,
   SessionStatus,
+  UserActivityStatus,
 } from "./types";
 import { id, now } from "./util";
 
@@ -29,6 +30,7 @@ export class Storage {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
     this.migrate();
+    this.deleteExitedSessions();
   }
 
   close(): void {
@@ -58,7 +60,14 @@ export class Storage {
         cols INTEGER NOT NULL DEFAULT 80,
         rows INTEGER NOT NULL DEFAULT 24,
         last_input_source TEXT,
-        current_reason TEXT
+        current_reason TEXT,
+        user_activity_status TEXT,
+        user_activity_terminal_idle_ms INTEGER,
+        user_activity_system_idle_ms INTEGER,
+        user_activity_threshold_ms INTEGER,
+        user_activity_inactive_since INTEGER,
+        user_activity_updated_at INTEGER,
+        user_activity_reason TEXT
       );
 
       CREATE TABLE IF NOT EXISTS events (
@@ -123,6 +132,13 @@ export class Storage {
       "ALTER TABLE sessions ADD COLUMN origin TEXT",
       "ALTER TABLE sessions ADD COLUMN agent_id TEXT",
       "ALTER TABLE sessions ADD COLUMN node_name TEXT",
+      "ALTER TABLE sessions ADD COLUMN user_activity_status TEXT",
+      "ALTER TABLE sessions ADD COLUMN user_activity_terminal_idle_ms INTEGER",
+      "ALTER TABLE sessions ADD COLUMN user_activity_system_idle_ms INTEGER",
+      "ALTER TABLE sessions ADD COLUMN user_activity_threshold_ms INTEGER",
+      "ALTER TABLE sessions ADD COLUMN user_activity_inactive_since INTEGER",
+      "ALTER TABLE sessions ADD COLUMN user_activity_updated_at INTEGER",
+      "ALTER TABLE sessions ADD COLUMN user_activity_reason TEXT",
     ]) {
       try {
         this.db.exec(column);
@@ -138,9 +154,11 @@ export class Storage {
         INSERT INTO sessions (
           id, name, cwd, shell, command, origin, agent_id, node_name, status, created_at, updated_at, exited_at, exit_code,
           last_activity_at, last_input_at, last_output_at, mute_notifications, cols, rows,
-          last_input_source, current_reason
+          last_input_source, current_reason, user_activity_status, user_activity_terminal_idle_ms,
+          user_activity_system_idle_ms, user_activity_threshold_ms, user_activity_inactive_since,
+          user_activity_updated_at, user_activity_reason
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
           name = excluded.name,
           cwd = excluded.cwd,
@@ -160,7 +178,14 @@ export class Storage {
           cols = excluded.cols,
           rows = excluded.rows,
           last_input_source = excluded.last_input_source,
-          current_reason = excluded.current_reason
+          current_reason = excluded.current_reason,
+          user_activity_status = excluded.user_activity_status,
+          user_activity_terminal_idle_ms = excluded.user_activity_terminal_idle_ms,
+          user_activity_system_idle_ms = excluded.user_activity_system_idle_ms,
+          user_activity_threshold_ms = excluded.user_activity_threshold_ms,
+          user_activity_inactive_since = excluded.user_activity_inactive_since,
+          user_activity_updated_at = excluded.user_activity_updated_at,
+          user_activity_reason = excluded.user_activity_reason
       `)
       .run(
         session.id,
@@ -184,6 +209,13 @@ export class Storage {
         session.rows,
         session.lastInputSource ?? null,
         session.currentReason ?? null,
+        session.userActivity?.status ?? null,
+        session.userActivity?.terminalIdleMs ?? null,
+        session.userActivity?.systemIdleMs ?? null,
+        session.userActivity?.thresholdMs ?? null,
+        session.userActivity?.inactiveSince ?? null,
+        session.userActivity?.updatedAt ?? null,
+        session.userActivity?.reason ?? null,
       );
   }
 
@@ -204,6 +236,7 @@ export class Storage {
         | "rows"
         | "lastInputSource"
         | "currentReason"
+        | "userActivity"
       >
     >,
   ): void {
@@ -222,6 +255,22 @@ export class Storage {
       .prepare("SELECT * FROM sessions ORDER BY created_at ASC")
       .all()
       .map((row: unknown) => this.mapSession(row as Record<string, unknown>));
+  }
+
+  deleteSession(sessionId: string): void {
+    this.db.prepare("DELETE FROM notifications WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM alerts WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM screen_snapshots WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM events WHERE session_id = ?").run(sessionId);
+    this.db.prepare("DELETE FROM sessions WHERE id = ?").run(sessionId);
+  }
+
+  deleteExitedSessions(): number {
+    const rows = this.db.prepare("SELECT id FROM sessions WHERE status = 'exited'").all();
+    for (const row of rows) {
+      this.deleteSession(String(row.id));
+    }
+    return rows.length;
   }
 
   insertEvent(input: {
@@ -472,6 +521,23 @@ export class Storage {
       rows: Number(row.rows),
       lastInputSource: row.last_input_source ? (String(row.last_input_source) as EventSource) : undefined,
       currentReason: row.current_reason ? String(row.current_reason) : undefined,
+      userActivity: row.user_activity_status
+        ? {
+            status: String(row.user_activity_status) as UserActivityStatus,
+            terminalIdleMs: Number(row.user_activity_terminal_idle_ms ?? 0),
+            systemIdleMs:
+              row.user_activity_system_idle_ms == null
+                ? undefined
+                : Number(row.user_activity_system_idle_ms),
+            thresholdMs: Number(row.user_activity_threshold_ms ?? 600_000),
+            inactiveSince:
+              row.user_activity_inactive_since == null
+                ? undefined
+                : Number(row.user_activity_inactive_since),
+            updatedAt: Number(row.user_activity_updated_at ?? row.updated_at),
+            reason: row.user_activity_reason ? String(row.user_activity_reason) : undefined,
+          }
+        : undefined,
     };
   }
 

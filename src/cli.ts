@@ -116,6 +116,7 @@ Worker options:
 
 Environment:
   AGENTDESK_SERVER_URL points workers at a master.
+  AGENTDESK_USER_IDLE_SECONDS sets the worker user-inactive threshold (default: 600).
   AGENTDESK_WECOM_WEBHOOK_URL or WECOM_WEBHOOK_URL enables WeCom notifications.
   AGENTDESK_TOKEN overrides the persisted workspace token in server.json.
 `);

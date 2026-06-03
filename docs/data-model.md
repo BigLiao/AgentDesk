@@ -24,6 +24,12 @@ last_activity_at
 last_input_at
 last_output_at
 mute_notifications
+user_activity_status
+user_activity_terminal_idle_ms
+user_activity_system_idle_ms
+user_activity_threshold_ms
+user_activity_inactive_since
+user_activity_updated_at
 ```
 
 字段说明：
@@ -38,8 +44,11 @@ mute_notifications
 - `node_name`：Worker 所在机器名，后续分布式部署时用于区分来源。
 - `status`：running、waiting_user、exited、error。
 - `mute_notifications`：是否静音当前会话通知。
+- `user_activity_*`：Worker 上报的用户活跃状态。只有会话输入 idle 和系统 idle 都超过阈值时才认为 `inactive`；系统 idle 不可用时为 `unknown`。
 
 第一版默认 session 是 Worker 进程生命周期内的运行对象。数据库记录用于 Dashboard 展示和事件回溯，不承诺可恢复 PTY。Master 重启后可以保留历史记录，但真实 PTY 必须由仍在运行的 Worker 重新注册。
+
+退出后的 session 会自动清理，不继续保留在 Dashboard 或数据库中。清理范围包括 session、events、screen snapshot、alerts 和 notifications。
 
 ## PtyEvent
 

@@ -2,7 +2,8 @@ import os from "node:os";
 import path from "node:path";
 import * as pty from "node-pty";
 import { WebSocket, type RawData } from "ws";
-import type { EventSource, SessionInfo } from "./types";
+import { readSystemIdle } from "./systemIdle";
+import type { EventSource, SessionInfo, UserActivityState, UserActivityStatus } from "./types";
 import { id, jsonBody, now } from "./util";
 
 export interface AgentWorkerOptions {
@@ -16,6 +17,8 @@ export interface AgentWorkerOptions {
   cols?: number;
   rows?: number;
   nodeName?: string;
+  userIdleThresholdMs?: number;
+  activityReportIntervalMs?: number;
 }
 
 interface MasterMessage {
@@ -34,6 +37,15 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
   const nodeName = options.nodeName || os.hostname();
   let cols = options.cols || process.stdout.columns || 100;
   let rows = options.rows || process.stdout.rows || 30;
+  const createdAt = now();
+  const userIdleThresholdMs =
+    options.userIdleThresholdMs ?? secondsEnv("AGENTDESK_USER_IDLE_SECONDS", 600) * 1000;
+  const activityReportIntervalMs = options.activityReportIntervalMs ?? 15_000;
+  let lastTerminalInputAt = createdAt;
+  let inactiveSince: number | undefined;
+  let lastKnownSystemIdleMs: number | undefined;
+  let lastReportedActivityStatus: UserActivityStatus | undefined;
+  let lastActivityReportAt = 0;
   let session: SessionInfo = {
     id: id("ses"),
     name: options.name || `${path.basename(cwd) || "session"}@${nodeName.split(".")[0]}`,
@@ -43,12 +55,18 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
     origin: "remote",
     nodeName,
     status: "starting",
-    createdAt: now(),
-    updatedAt: now(),
-    lastActivityAt: now(),
+    createdAt,
+    updatedAt: createdAt,
+    lastActivityAt: createdAt,
     muteNotifications: false,
     cols,
     rows,
+    userActivity: {
+      status: "active",
+      terminalIdleMs: 0,
+      thresholdMs: userIdleThresholdMs,
+      updatedAt: createdAt,
+    },
   };
 
   const initialSocket = await openAgentSocket(options.serverUrl, options.token);
@@ -78,6 +96,8 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
     const pending: string[] = [];
     let ws: WebSocket | undefined;
     let reconnectTimer: NodeJS.Timeout | undefined;
+    let activityTimer: NodeJS.Timeout | undefined;
+    let activityReportRunning = false;
     let exiting = false;
     let settled = false;
 
@@ -115,6 +135,96 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
       }
     };
 
+    const sendUserActivity = (activity: UserActivityState) => {
+      session = {
+        ...session,
+        userActivity: activity,
+        updatedAt: activity.updatedAt,
+      };
+      lastReportedActivityStatus = activity.status;
+      lastActivityReportAt = activity.updatedAt;
+      send({ type: "user_activity", sessionId: session.id, activity });
+    };
+
+    const inspectUserActivity = async (): Promise<UserActivityState> => {
+      const timestamp = now();
+      const terminalIdleMs = Math.max(0, timestamp - lastTerminalInputAt);
+      if (terminalIdleMs < userIdleThresholdMs) {
+        inactiveSince = undefined;
+        return {
+          status: "active",
+          terminalIdleMs,
+          systemIdleMs: lastKnownSystemIdleMs,
+          thresholdMs: userIdleThresholdMs,
+          updatedAt: timestamp,
+        };
+      }
+
+      const sample = await readSystemIdle();
+      if (sample.idleMs !== undefined) lastKnownSystemIdleMs = sample.idleMs;
+      if (sample.idleMs === undefined) {
+        inactiveSince = undefined;
+        return {
+          status: "unknown",
+          terminalIdleMs,
+          thresholdMs: userIdleThresholdMs,
+          updatedAt: timestamp,
+          reason: sample.error || "System idle is unavailable",
+        };
+      }
+
+      if (sample.idleMs >= userIdleThresholdMs) {
+        inactiveSince ??= timestamp;
+        return {
+          status: "inactive",
+          terminalIdleMs,
+          systemIdleMs: sample.idleMs,
+          thresholdMs: userIdleThresholdMs,
+          inactiveSince,
+          updatedAt: timestamp,
+          reason: "Terminal and system idle exceeded threshold",
+        };
+      }
+
+      inactiveSince = undefined;
+      return {
+        status: "active",
+        terminalIdleMs,
+        systemIdleMs: sample.idleMs,
+        thresholdMs: userIdleThresholdMs,
+        updatedAt: timestamp,
+      };
+    };
+
+    const reportUserActivity = async () => {
+      if (activityReportRunning || exiting) return;
+      activityReportRunning = true;
+      try {
+        const activity = await inspectUserActivity();
+        if (!exiting) sendUserActivity(activity);
+      } finally {
+        activityReportRunning = false;
+      }
+    };
+
+    const markTerminalInput = () => {
+      const timestamp = now();
+      lastTerminalInputAt = timestamp;
+      inactiveSince = undefined;
+      if (
+        lastReportedActivityStatus !== "active" ||
+        timestamp - lastActivityReportAt >= 60_000
+      ) {
+        sendUserActivity({
+          status: "active",
+          terminalIdleMs: 0,
+          systemIdleMs: lastKnownSystemIdleMs,
+          thresholdMs: userIdleThresholdMs,
+          updatedAt: timestamp,
+        });
+      }
+    };
+
     const register = (socket: WebSocket) => {
       socket.send(JSON.stringify({ type: "register", session: refreshSession("running") }));
       flushPending(socket);
@@ -136,6 +246,7 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
         const message = jsonBody<MasterMessage>(rawToString(raw), {});
         if (message.sessionId && message.sessionId !== session.id) return;
         if (message.type === "input" && typeof message.data === "string") {
+          markTerminalInput();
           ptyProcess.write(message.data);
         } else if (
           message.type === "resize" &&
@@ -167,6 +278,7 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
 
     const onInput = (chunk: Buffer) => {
       const data = chunk.toString("utf8");
+      markTerminalInput();
       ptyProcess.write(data);
       send({
         type: "input",
@@ -181,6 +293,7 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
       settled = true;
       exiting = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (activityTimer) clearInterval(activityTimer);
       restoreTerminal();
       process.off("SIGWINCH", resize);
       process.off("SIGTERM", terminate);
@@ -202,6 +315,8 @@ export async function runAgentWorker(options: AgentWorkerOptions): Promise<numbe
     process.on("SIGWINCH", resize);
     process.on("SIGTERM", terminate);
     process.on("SIGINT", terminate);
+    activityTimer = setInterval(() => void reportUserActivity(), activityReportIntervalMs);
+    activityTimer.unref();
 
     ptyProcess.onData((data) => {
       stdout.write(data);
@@ -266,6 +381,11 @@ function openAgentSocket(serverUrl: string, token: string): Promise<WebSocket> {
 
 function normalizeServerUrl(input: string): string {
   return /^[a-z][a-z\d+.-]*:\/\//i.test(input) ? input : `http://${input}`;
+}
+
+function secondsEnv(name: string, fallback: number): number {
+  const parsed = Number.parseFloat(process.env[name] || "");
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function rawToString(raw: RawData): string {

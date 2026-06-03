@@ -12,6 +12,7 @@
 - Dashboard 实时查看终端输出，刷新后恢复最近输出历史。
 - Dashboard 支持直接在 Web terminal 输入，也支持多行自定义输入组件和常用快捷键。
 - Web 端只观察真实 PTY 尺寸，缩放只影响显示字号，不改变 Worker 终端布局。
+- Worker 综合会话输入 idle 和系统 idle 上报用户活跃状态，默认 10 分钟无终端操作且整机无操作视为不活跃。
 - Analyzer 基于 PTY 输出识别常见确认、审批和等待用户输入场景。
 - 企业微信机器人通知，支持通知开关、Webhook 配置和会话静音。
 - SQLite 保存 session、event、snapshot、alert、notification 和 settings。
@@ -88,12 +89,22 @@ agentdesk --shell /bin/zsh
 agentdesk --node-name build-host-1
 ```
 
+Worker 会上报 `userActivity` 状态：
+
+- `active`：会话近期有输入，或整机仍有键鼠活动。
+- `inactive`：会话输入 idle 和整机 idle 都超过阈值。
+- `unknown`：会话输入 idle 超过阈值，但当前平台无法读取整机 idle。
+
+默认阈值为 600 秒，可通过 `AGENTDESK_USER_IDLE_SECONDS` 调整。macOS 使用系统 `IOHIDSystem` idle；Linux 在安装 `xprintidle` 时可读取整机 idle，否则返回 `unknown`。
+
 ## Dashboard
 
 Dashboard 提供：
 
 - session 列表、状态、最近输出时间和提醒原因。
+- 用户活跃状态，包括会话输入 idle 和整机 idle。
 - 单个 session 的实时终端输出。
+- exited session 会自动从 Dashboard 移除，并清理对应事件、快照、提醒和通知记录。
 - Web terminal 直接输入。
 - 多行输入框，使用 `Cmd/Ctrl + Enter` 发送。
 - `Y`、`N`、`Enter`、`Esc`、`Ctrl+C`、方向键等快捷按钮。

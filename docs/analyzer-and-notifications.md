@@ -132,6 +132,7 @@ waiting_user -> exited
 - 同一 session 进入 `waiting_user` 后，如果没有恢复 `running`，不重复通知。
 - 用户输入后清除当前 waiting reason。
 - mute 状态下不发送通知。
+- 如果通知渠道需要避开用户正在电脑前的场景，可以读取 session 的 `userActivity`：只有 `inactive` 表示会话输入和整机输入都超过阈值；`unknown` 不应当被当作明确离开。
 
 ## 通知事件结构
 

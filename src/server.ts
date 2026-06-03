@@ -6,7 +6,14 @@ import { dashboardUrl } from "./config";
 import { EventBus } from "./eventBus";
 import { SessionManager } from "./sessionManager";
 import { Storage } from "./storage";
-import type { AgentDeskConfig, Alert, EventSource, OutputEventPayload, SessionInfo } from "./types";
+import type {
+  AgentDeskConfig,
+  Alert,
+  EventSource,
+  OutputEventPayload,
+  SessionInfo,
+  UserActivityState,
+} from "./types";
 import { id, jsonBody } from "./util";
 
 interface ApiContext {
@@ -263,12 +270,16 @@ export class AgentDeskServer {
     const onStatus = (updated: SessionInfo) => {
       if (updated.id === sessionId) send({ type: "status", session: updated });
     };
+    const onDeleted = ({ sessionId: deletedSessionId }: { sessionId: string }) => {
+      send({ type: "deleted", sessionId: deletedSessionId });
+    };
     const onAlert = (alert: Alert) => {
       if (alert.sessionId === sessionId) send({ type: "alert", alert });
     };
 
     this.ctx.bus.on("pty.output", onOutput);
     this.ctx.bus.on("session.status_changed", onStatus);
+    this.ctx.bus.on("session.deleted", onDeleted);
     this.ctx.bus.on("alert.created", onAlert);
 
     ws.on("message", (raw) => {
@@ -284,6 +295,7 @@ export class AgentDeskServer {
     ws.on("close", () => {
       this.ctx.bus.off("pty.output", onOutput);
       this.ctx.bus.off("session.status_changed", onStatus);
+      this.ctx.bus.off("session.deleted", onDeleted);
       this.ctx.bus.off("alert.created", onAlert);
     });
   }
@@ -308,6 +320,7 @@ export class AgentDeskServer {
         cols?: number;
         rows?: number;
         exitCode?: number;
+        activity?: UserActivityState;
       }>(raw.toString(), {});
 
       if (message.type === "register" && message.session) {
@@ -340,6 +353,9 @@ export class AgentDeskServer {
         typeof message.rows === "number"
       ) {
         this.ctx.sessions.handleRemoteResize(message.sessionId, message.cols, message.rows);
+      } else if (message.type === "user_activity" && message.activity) {
+        const activity = this.userActivity(message.activity);
+        if (activity) this.ctx.sessions.updateUserActivity(message.sessionId, activity);
       } else if (message.type === "exit") {
         this.ctx.sessions.handleRemoteExit(message.sessionId, message.exitCode ?? 0);
       }
@@ -397,6 +413,35 @@ export class AgentDeskServer {
       return source;
     }
     return "local_terminal";
+  }
+
+  private userActivity(activity: UserActivityState): UserActivityState | undefined {
+    if (
+      activity.status !== "active" &&
+      activity.status !== "inactive" &&
+      activity.status !== "unknown"
+    ) {
+      return undefined;
+    }
+    if (!Number.isFinite(activity.terminalIdleMs) || !Number.isFinite(activity.thresholdMs)) {
+      return undefined;
+    }
+    const updatedAt = Number.isFinite(activity.updatedAt) ? activity.updatedAt : Date.now();
+    return {
+      status: activity.status,
+      terminalIdleMs: Math.max(0, Math.floor(activity.terminalIdleMs)),
+      systemIdleMs:
+        activity.systemIdleMs === undefined
+          ? undefined
+          : Math.max(0, Math.floor(activity.systemIdleMs)),
+      thresholdMs: Math.max(1, Math.floor(activity.thresholdMs)),
+      inactiveSince:
+        activity.inactiveSince === undefined
+          ? undefined
+          : Math.max(0, Math.floor(activity.inactiveSince)),
+      updatedAt,
+      reason: activity.reason ? String(activity.reason).slice(0, 200) : undefined,
+    };
   }
 
   private normalizeDashboardInput(input: string): string {

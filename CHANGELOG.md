@@ -12,6 +12,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Worker 上报用户活跃状态，综合会话输入 idle 和整机 idle 判断用户是否不活跃。
+
+### Changed
+
+- exited session 会自动从 Dashboard 移除，并清理对应持久化数据。
+
 ## [0.1.0] - 2026-06-03
 
 ### Added

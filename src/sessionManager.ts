@@ -9,6 +9,7 @@ import type {
   ScreenSnapshot,
   SessionInfo,
   SessionStatus,
+  UserActivityState,
 } from "./types";
 import { id, now, stripAnsi } from "./util";
 
@@ -132,6 +133,7 @@ export class SessionManager {
       lastActivityAt: timestamp,
       muteNotifications: existing?.info.muteNotifications ?? info.muteNotifications ?? false,
       currentReason: undefined,
+      userActivity: info.userActivity || existing?.info.userActivity,
     };
     const managed: ManagedSession = {
       info: sessionInfo,
@@ -186,6 +188,19 @@ export class SessionManager {
 
   handleRemoteExit(sessionId: string, exitCode: number): void {
     this.markExited(sessionId, exitCode);
+  }
+
+  updateUserActivity(sessionId: string, activity: UserActivityState): SessionInfo | undefined {
+    const session = this.sessions.get(sessionId);
+    if (!session || session.info.status === "exited") return session?.info;
+    session.info = {
+      ...session.info,
+      userActivity: activity,
+      updatedAt: activity.updatedAt,
+    };
+    this.storage.saveSession(session.info);
+    this.bus.emit("session.status_changed", session.info);
+    return session.info;
   }
 
   detachRemote(remoteId: string): void {
@@ -330,6 +345,16 @@ export class SessionManager {
       lastInputAt: timestamp,
       lastInputSource: source,
       currentReason: undefined,
+      userActivity: session.info.userActivity
+        ? {
+            ...session.info.userActivity,
+            status: "active",
+            terminalIdleMs: 0,
+            inactiveSince: undefined,
+            updatedAt: timestamp,
+            reason: undefined,
+          }
+        : undefined,
     };
     this.storage.saveSession(session.info);
     this.storage.insertEvent({
@@ -351,8 +376,7 @@ export class SessionManager {
     const exitedAt = now();
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    if (session.info.status === "exited") return;
-    session.info = {
+    const exitedSession: SessionInfo = {
       ...session.info,
       status: "exited",
       exitCode,
@@ -360,16 +384,10 @@ export class SessionManager {
       updatedAt: exitedAt,
       lastActivityAt: exitedAt,
     };
-    this.storage.saveSession(session.info);
-    this.storage.insertEvent({
-      sessionId,
-      type: "session.exited",
-      source: "system",
-      rawText: "",
-      plainText: "",
-    });
-    this.bus.emit("session.exited", session.info);
-    this.bus.emit("session.status_changed", session.info);
+    this.sessions.delete(sessionId);
+    this.storage.deleteSession(sessionId);
+    this.bus.emit("session.exited", exitedSession);
+    this.bus.emit("session.deleted", { sessionId });
   }
 }
 

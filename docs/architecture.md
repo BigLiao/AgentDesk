@@ -81,6 +81,7 @@ agentdesk run codex
 - 创建本机 PTY。
 - 当前终端 attach 到这个 PTY。
 - 将 PTY 输出、输入、resize、exit 上报给 Master。
+- 综合会话输入 idle 和本机系统 idle，上报用户活跃状态。
 
 后续分布式场景中，Worker 可以在其他机器上通过 `--server-url` 和 `--token` 连接 Master。
 
@@ -108,6 +109,7 @@ Master 提供 HTTP 和 WebSocket 服务：
 - 将 Dashboard 输入转发给对应 Worker。
 - 标记运行状态。
 - 处理退出事件。
+- 自动删除退出后的 session，并清理对应事件、快照、提醒和通知数据。
 
 状态示例：
 
@@ -128,6 +130,7 @@ error
 - 从 PTY 读取输出。
 - 将输出写回本地终端。
 - 将输入输出上报给 Master。
+- 定期上报用户活跃状态：会话输入 idle 来自本 Worker/Dashboard 输入记录，系统 idle 来自 Worker 所在机器的 OS 能力。
 - 维护最近输出缓冲。
 
 需要注意 ANSI 控制符。Claude/Codex 可能会刷新当前屏幕，而不是简单追加文本。

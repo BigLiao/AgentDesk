@@ -72,6 +72,42 @@
     return new Date(ts).toLocaleTimeString();
   }
 
+  function duration(ms) {
+    if (!Number.isFinite(ms)) return "";
+    if (ms < 60_000) return `${Math.max(0, Math.round(ms / 1000))}s`;
+    const minutes = Math.floor(ms / 60_000);
+    if (minutes < 60) return `${minutes}m`;
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  }
+
+  function activityStatus(session) {
+    return session && session.userActivity ? session.userActivity.status : "unknown";
+  }
+
+  function activityLabel(session) {
+    const activity = session && session.userActivity;
+    if (!activity) return "activity unknown";
+    if (activity.status === "inactive") return `user inactive ${duration(activity.terminalIdleMs)}`;
+    if (activity.status === "active") return "user active";
+    return "activity unknown";
+  }
+
+  function activityMeta(session) {
+    const activity = session && session.userActivity;
+    if (!activity) return "activity unknown";
+    const terminalIdle = `terminal idle ${duration(activity.terminalIdleMs)}`;
+    const systemIdle =
+      activity.systemIdleMs === undefined ? "system idle unknown" : `system idle ${duration(activity.systemIdleMs)}`;
+    return `${terminalIdle}, ${systemIdle}`;
+  }
+
+  function activityBadge(session) {
+    const status = activityStatus(session);
+    const label =
+      status === "inactive" ? "user inactive" : status === "active" ? "user active" : "idle unknown";
+    return `<span class="activity-badge ${esc(status)}">${esc(label)}</span>`;
+  }
+
   async function refresh() {
     try {
       const data = await fetchJson("/api/status");
@@ -115,11 +151,15 @@
           <div class="session-item${active}" data-session="${esc(session.id)}">
             <div class="session-title">
               <span>${esc(session.name)}</span>
-              <span class="badge ${esc(session.status)}">${esc(session.status)}</span>
+              <span class="badge-row">
+                <span class="badge ${esc(session.status)}">${esc(session.status)}</span>
+                ${activityBadge(session)}
+              </span>
             </div>
             <div class="session-meta">
               ${esc(session.cwd)}<br>
               ${session.currentReason ? esc(session.currentReason) + "<br>" : ""}
+              ${esc(activityMeta(session))}<br>
               output ${esc(shortTime(session.lastOutputAt))}
             </div>
           </div>
@@ -166,7 +206,7 @@
       return;
     }
     els.sessionName.textContent = session.name;
-    els.sessionDetail.textContent = `${session.status} · ${session.cwd}`;
+    els.sessionDetail.textContent = `${session.status} · ${activityLabel(session)} · ${session.cwd}`;
     els.mute.textContent = session.muteNotifications ? "Unmute" : "Mute";
     els.mute.disabled = false;
     els.kill.disabled = session.status === "exited";
@@ -178,6 +218,28 @@
     window.history.replaceState(null, "", `/sessions/${encodeURIComponent(id)}?token=${encodeURIComponent(token)}`);
     render();
     connect(id);
+  }
+
+  function removeSession(id) {
+    const wasActive = state.activeId === id;
+    state.sessions = state.sessions.filter((session) => session.id !== id);
+    state.alerts = state.alerts.filter((alert) => alert.sessionId !== id);
+    if (wasActive) {
+      state.activeId = state.sessions.length ? state.sessions[0].id : "";
+      if (state.ws) {
+        const ws = state.ws;
+        state.ws = null;
+        ws.close();
+      }
+      if (state.term) state.term.clear();
+      window.history.replaceState(
+        null,
+        "",
+        state.activeId ? `/sessions/${encodeURIComponent(state.activeId)}?token=${encodeURIComponent(token)}` : `/dashboard?token=${encodeURIComponent(token)}`,
+      );
+    }
+    render();
+    if (wasActive && state.activeId) connect(state.activeId);
   }
 
   function ensureTerminal() {
@@ -232,6 +294,8 @@
       } else if (message.type === "alert") {
         state.alerts.unshift(message.alert);
         renderAlerts();
+      } else if (message.type === "deleted" && message.sessionId) {
+        removeSession(message.sessionId);
       }
     });
 

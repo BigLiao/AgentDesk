@@ -1,4 +1,15 @@
 export type SessionStatus = "starting" | "running" | "waiting_user" | "exited" | "error";
+export type UserActivityStatus = "active" | "inactive" | "unknown";
+
+export interface UserActivityState {
+  status: UserActivityStatus;
+  terminalIdleMs: number;
+  systemIdleMs?: number;
+  thresholdMs: number;
+  inactiveSince?: number;
+  updatedAt: number;
+  reason?: string;
+}
 
 export type EventType =
   | "pty.input"
@@ -48,6 +59,7 @@ export interface SessionInfo {
   rows: number;
   lastInputSource?: EventSource;
   currentReason?: string;
+  userActivity?: UserActivityState;
 }
 
 export interface PtyEvent {
@@ -106,4 +118,8 @@ export interface InputEventPayload {
   session: SessionInfo;
   text: string;
   source: EventSource;
+}
+
+export interface SessionDeletedPayload {
+  sessionId: string;
 }

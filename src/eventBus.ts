@@ -1,11 +1,19 @@
 import { EventEmitter } from "node:events";
-import type { Alert, EventType, InputEventPayload, OutputEventPayload, SessionInfo } from "./types";
+import type {
+  Alert,
+  EventType,
+  InputEventPayload,
+  OutputEventPayload,
+  SessionDeletedPayload,
+  SessionInfo,
+} from "./types";
 
 interface Events {
   "pty.output": OutputEventPayload;
   "pty.input": InputEventPayload;
   "session.created": SessionInfo;
   "session.exited": SessionInfo;
+  "session.deleted": SessionDeletedPayload;
   "session.status_changed": SessionInfo;
   "alert.created": Alert;
   "alert.resolved": Alert;
