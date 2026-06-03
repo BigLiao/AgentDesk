@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AgentDesk</title>
+    <link rel="stylesheet" href="/vendor/xterm.css" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <header class="brand-row">
+          <div>
+            <h1>AgentDesk</h1>
+            <p id="server-meta">Connecting</p>
+          </div>
+          <span id="connection-dot" class="dot"></span>
+        </header>
+
+        <section>
+          <div class="section-title">Sessions</div>
+          <div id="session-list" class="session-list"></div>
+        </section>
+
+        <section>
+          <div class="section-title">Alerts</div>
+          <div id="alert-list" class="alert-list"></div>
+        </section>
+
+        <section>
+          <div class="section-title">Settings</div>
+          <form id="settings-form" class="settings-form">
+            <label>
+              <span>Public URL</span>
+              <input id="public-url-input" type="url" autocomplete="off" />
+            </label>
+            <label>
+              <span>WeCom Webhook</span>
+              <input id="wecom-input" type="url" autocomplete="off" placeholder="https://..." />
+            </label>
+            <label class="toggle-row">
+              <input id="notifications-input" type="checkbox" />
+              <span>Enable notifications</span>
+            </label>
+            <button type="submit">Save Settings</button>
+            <div id="settings-status" class="settings-status"></div>
+          </form>
+        </section>
+      </aside>
+
+      <main class="workspace">
+        <header class="session-header">
+          <div>
+            <div id="session-name" class="session-name">No Session</div>
+            <div id="session-detail" class="session-detail"></div>
+          </div>
+          <div class="header-actions">
+            <button id="zoom-out-button" type="button" title="Zoom out">−</button>
+            <span id="zoom-label" class="zoom-label">100%</span>
+            <button id="zoom-in-button" type="button" title="Zoom in">+</button>
+            <button id="zoom-reset-button" type="button" title="Reset zoom">Reset</button>
+            <button id="mute-button" type="button">Mute</button>
+            <button id="kill-button" type="button" class="danger">Kill</button>
+          </div>
+        </header>
+
+        <div id="terminal" class="terminal-host"></div>
+
+        <footer class="input-panel">
+          <div class="quick-keys" aria-label="Quick keys">
+            <button data-send="y\r" title="Send y + Enter">Y</button>
+            <button data-send="n\r" title="Send n + Enter">N</button>
+            <button data-send="\r" title="Enter">Enter</button>
+            <button data-send="\u001b" title="Escape">Esc</button>
+            <button data-send="\u0003" title="Ctrl+C">C-c</button>
+            <button data-send="\u001b[A" title="Arrow Up">↑</button>
+            <button data-send="\u001b[B" title="Arrow Down">↓</button>
+          </div>
+          <form id="send-form" class="send-form">
+            <textarea id="send-input" rows="3" autocomplete="off" placeholder="Send input to PTY"></textarea>
+            <button type="submit">Send</button>
+          </form>
+        </footer>
+      </main>
+    </div>
+
+    <script src="/vendor/xterm.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>
