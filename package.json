@@ -1,17 +1,52 @@
 {
   "name": "agentdesk",
   "version": "0.1.0",
-  "description": "PTY terminal middleware for observing, notifying, and remotely taking over coding agent sessions.",
+  "description": "A master/worker PTY dashboard for observing, notifying, and remotely controlling coding agent sessions.",
+  "keywords": [
+    "agentdesk",
+    "coding-agent",
+    "claude",
+    "codex",
+    "pty",
+    "terminal",
+    "dashboard",
+    "websocket",
+    "cli",
+    "nodejs",
+    "typescript",
+    "企业微信",
+    "终端监控",
+    "远程接管"
+  ],
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BigLiao/AgentDesk.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BigLiao/AgentDesk/issues"
+  },
+  "homepage": "https://github.com/BigLiao/AgentDesk#readme",
+  "files": [
+    "dist",
+    "public",
+    "scripts",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "bin": {
     "agentdesk": "dist/cli.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "start": "node dist/cli.js",
     "dev": "tsx src/cli.ts",
     "postinstall": "node scripts/fix-node-pty-spawn-helper.cjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck",
+    "check": "npm run typecheck && npm test && npm run build && node --check public/app.js",
+    "prepublishOnly": "npm run check"
   },
   "dependencies": {
     "@xterm/xterm": "^5.5.0",
@@ -25,6 +60,6 @@
     "typescript": "^5.7.2"
   },
   "engines": {
-    "node": ">=22.5.0"
+    "node": ">=22.19.0"
   }
 }
